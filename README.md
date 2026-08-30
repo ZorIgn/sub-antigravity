@@ -1,46 +1,100 @@
-# sub-antigravity
+# 🛰️ sub-antigravity
 
-把本机已经登录的官方 Google Antigravity CLI 当作外部子代理，供任何支持 MCP 的 Harness 委派任务；也提供不经过宿主模型的 Direct CLI。
+让任何 Harness 都能把本机 Antigravity CLI 当作可委派的子代理
+
+继续使用 Codex、DeepSeek Harness、Claude Code、Cursor、Hermes 等熟悉的工作流，把代码分析、修改、测试和长任务交给当前机器上已经登录的官方 AGY。
+
+[项目简介](#-项目简介) · [核心能力](#-核心能力) · [工作方式](#-工作方式) · [系统架构](#️-系统架构) · [快速开始](#-快速开始) · [MCP 接入](#-mcp-接入)
+
+---
+
+## 📖 项目简介
+
+sub-antigravity 是一个面向 AI Agent 与开发 Harness 的 Antigravity 委派桥接器。它调用用户本机安装并登录的官方 `agy`，通过通用 stdio MCP 和 Direct CLI 提供统一入口，让不同宿主共享同一套 Antigravity 子代理能力。
+
+在 MCP 模式下，宿主负责理解当前对话和决定何时委派，AGY 负责执行具体任务；在 Direct 模式下，任务可以直接进入 AGY，不经过宿主模型。两种入口使用同一个执行器、模型选择策略和会话续接方式。
+
+> 💡 一句话概括：保留你习惯的 Harness，把真正耗时的工作交给 Antigravity。
+
+## ✨ 核心能力
+
+- 🔌 **通用 MCP 委派** —— 为支持 stdio MCP 的 Harness 提供统一的 Antigravity 子代理工具。
+- ⚡ **Direct 直通** —— 从终端直接把任务交给 AGY，适合希望尽量减少宿主模型 Token 消耗的场景。
+- 🧭 **自动模型选择** —— 每次任务前读取账号当前可用模型，优先选择最新 Gemini Flash 的最高推理档，并自动适应后续版本更新。
+- 🧵 **长任务与后台 Job** —— 提交任务后立即获得 Job ID，可继续查询、等待、读取结果或取消。
+- ✂️ **紧凑交付** —— 向宿主返回状态、摘要、变更文件、测试结果和会话 ID，完整结果保存在本地。
+- 💬 **连续对话** —— 使用 `conversation_id` 继续既有 AGY 会话，不必从头描述上下文。
+- 🧩 **委派 Skill** —— 为支持 Skills 的宿主提供任务分流规则，帮助宿主判断哪些工作更适合交给 AGY。
+
+## 🔄 工作方式
+
+| 入口 | 适合场景 | 宿主模型参与 |
+| --- | --- | --- |
+| MCP | 在原有 Harness 对话中自动决定并委派任务 | 参与任务判断与结果接收 |
+| Direct CLI | 从终端直接调用 AGY，或由支持本地命令直通的宿主触发 | 不参与 |
+
+MCP 使用异步 Job 流程处理长任务：
 
 ```text
-Codex / DSH / Claude Code / Cursor / Hermes / any MCP host
-                         │
-                    stdio MCP
-                         │
-                 sub-antigravity
-                         │
-                  official agy CLI
+提交任务 → 返回 job_id → 等待或查询 → 获取紧凑结果
 ```
 
-## 它解决什么
+Direct CLI 直接等待 AGY 完成并输出结果：
 
-- MCP 自动委派：宿主保留原来的界面和工作流，把代码分析、修改、测试或长任务交给 AGY。
-- Direct 直通：直接运行 `sub-antigravity direct`，不调用宿主模型，宿主模型 Token 消耗为零。
-- 长任务：MCP 提交后立即返回 Job ID，避免把数分钟的 AGY 任务塞进一次长 Tool Call。
-- 紧凑交付：MCP 默认只返回摘要、变更文件、测试结果和会话 ID；完整 AGY 结果保存在本地文件。
-- 对话续接：把上次的 `conversation_id` 传给下一次委派即可继续。
-- 无额外 API Key：直接使用当前机器上官方 `agy` 已保存的登录状态。
+```text
+输入任务 → AGY 执行 → 返回结果与 conversation_id
+```
 
-## 模型策略
+## 🏗️ 系统架构
 
-每次任务前读取 `agy models`，只在账号当前可用的 Gemini 模型中选择：
+```mermaid
+flowchart LR
+    U[用户任务] --> H[Codex / DSH / Claude Code / Cursor / Hermes]
+    H -->|stdio MCP| M[sub-antigravity MCP]
+    U -->|Direct CLI| D[sub-antigravity Direct]
+    M --> J[后台 Job]
+    D --> R[统一执行器]
+    J --> R
+    R --> S[动态模型选择]
+    S --> A[官方 agy CLI]
+    A --> W[目标工作区]
+    A --> C[紧凑结果 / 会话续接]
+    C --> H
+    C --> U
+```
+
+## 🧠 模型选择
+
+sub-antigravity 在每次任务开始前读取 `agy models`，按照以下顺序自动选择：
 
 1. 最新版本的 Gemini Flash；
-2. 同版本选择最高推理档；
-3. 没有 Flash 时选择最新 Gemini Pro 的最高推理档；
-4. 始终传入 `--effort high`。
+2. 同一版本中最高的推理档；
+3. 没有可用 Flash 时，选择最新 Gemini Pro 的最高推理档。
 
-项目不写死具体版本。当前账号可见列表下会选择 `gemini-3.7-flash-high`；未来出现更高版本的 Flash High 时会自动切换。
+任务始终使用 AGY 提供的最高推理强度，并通过 `--effort high` 执行。模型名称不绑定具体版本，因此 AGY 账号出现更新的 Gemini Flash 后无需修改配置。
 
-## 安装
+## 🛠️ 技术栈
 
-先安装并登录官方 AGY：
+| 领域 | 选型 |
+| --- | --- |
+| 运行时 | Python 3.10+ |
+| Agent 执行 | 官方 Antigravity CLI（`agy`） |
+| 宿主接入 | Model Context Protocol（stdio） |
+| CLI | `sub-antigravity` |
+| 任务状态 | 本地 Job 与结果文件 |
+| 委派策略 | Agent Skill |
+
+## 🚀 快速开始
+
+### 1. 准备 AGY
+
+确认官方 `agy` 已安装并完成登录：
 
 ```powershell
 agy
 ```
 
-然后安装本项目：
+### 2. 安装 sub-antigravity
 
 ```powershell
 uv tool install "git+https://github.com/ZorIgn/sub-antigravity"
@@ -56,37 +110,35 @@ uv sync --extra dev
 uv run sub-antigravity check
 ```
 
-AGY 不在当前进程 PATH 时，项目也会检测 Windows 官方默认位置。仍未发现时可设置：
+项目会从当前 `PATH` 和 Windows 常见安装位置查找 `agy`。也可以显式指定路径：
 
 ```powershell
 $env:SUB_ANTIGRAVITY_AGY_PATH = "C:\Users\you\AppData\Local\agy\bin\agy.exe"
 ```
 
-## Direct 模式
+### 3. 直接委派任务
 
-只读或分析任务：
+分析当前项目：
 
 ```powershell
 sub-antigravity direct --cwd E:\project "分析登录失败的原因并给出结论"
 ```
 
-授权 AGY 修改当前工作区：
+允许 AGY 修改工作区：
 
 ```powershell
 sub-antigravity direct --cwd E:\project --edit "修复登录失败并运行相关测试"
 ```
 
-继续上次对话：
+继续上一次对话：
 
 ```powershell
 sub-antigravity continue <conversation-id> --cwd E:\project --edit "继续处理剩余问题"
 ```
 
-Direct 命令本身不经过 Codex、Claude、DSH 等宿主模型。要在某个 Harness 的 `/agy` 命令中实现相同效果，该 Harness 必须支持在模型调用前直接执行本地命令；普通 Prompt 型 Slash Command 仍会消耗宿主 Token。
+## 🔌 MCP 接入
 
-## MCP
-
-通用 stdio MCP 启动配置：
+通用 stdio MCP 配置：
 
 ```json
 {
@@ -103,23 +155,6 @@ Direct 命令本身不经过 Codex、Claude、DSH 等宿主模型。要在某个
 }
 ```
 
-MCP 只暴露三个工具：
-
-- `antigravity_delegate`：提交新任务；传 `conversation_id` 时继续旧对话。
-- `antigravity_job`：`status`、`wait`、`result` 或 `cancel`。
-- `antigravity_check`：检查 AGY、模型和自动选择结果。
-
-典型调用流程：
-
-```text
-antigravity_delegate
-→ 得到 job_id
-→ antigravity_job(action="wait", wait_seconds=45, detail="compact")
-→ 未完成则再 wait；完成后直接使用 compact 结果
-```
-
-完整结果保存在系统临时目录的 `sub-antigravity/runs/<job-id>/result.json`。可用 `SUB_ANTIGRAVITY_STATE_DIR` 修改位置。
-
 ### Codex
 
 ```powershell
@@ -132,9 +167,9 @@ codex mcp add sub-antigravity -- uvx --from git+https://github.com/ZorIgn/sub-an
 claude mcp add --transport stdio sub-antigravity -- uvx --from git+https://github.com/ZorIgn/sub-antigravity sub-antigravity-mcp
 ```
 
-### Cursor / 兼容 JSON MCP 配置的 Harness
+### Cursor、Hermes 与其他 MCP Harness
 
-使用上面的通用 `mcpServers` JSON。
+使用上面的通用 `mcpServers` 配置，并将 transport 设为 `stdio`。
 
 ### DeepSeek Harness
 
@@ -152,33 +187,49 @@ claude mcp add --transport stdio sub-antigravity -- uvx --from git+https://githu
     toolCallTimeoutMs: 60000
 ```
 
-`antigravity_delegate` 会立即返回，`antigravity_job(wait)` 最多等待 55 秒，因此可以在 DSH 默认的一分钟 Tool Call 预算内工作。
+## 🧰 MCP 工具
 
-## Skill
+| 工具 | 用途 |
+| --- | --- |
+| `antigravity_delegate` | 提交新任务，或通过 `conversation_id` 继续已有会话 |
+| `antigravity_job` | 查询、等待、读取结果或取消后台任务 |
+| `antigravity_check` | 查看 AGY、可用模型与自动选择结果 |
 
-仓库中的 [`skills/delegate-to-antigravity`](skills/delegate-to-antigravity/SKILL.md) 用来告诉宿主：哪些任务应该委派、如何避免重复消耗 Token、何时允许 AGY 修改文件。
+典型调用流程：
 
-把整个目录安装到对应 Harness 的 Skills 目录即可。Skill 负责自动委派策略；它本身不是零 Token 直通入口。
+```text
+antigravity_delegate
+→ job_id
+→ antigravity_job(action="wait", wait_seconds=45, detail="compact")
+→ 完成后读取 compact 结果
+```
 
-## 工作区与权限
+## 🧩 委派 Skill
 
-- `allow_edits=false` 使用 AGY `plan` 模式。
-- `allow_edits=true` 使用 `accept-edits`，只应在用户授权修改时启用。
-- 项目不会默认传 `--dangerously-skip-permissions`。
-- 运行测试或 Shell 命令所需权限由用户在 AGY 中配置；被 headless 权限阻断时会作为任务错误返回。
-- 同一工作区同时只允许一个写任务，避免宿主和多个 AGY Job 同时修改文件。
+[`skills/delegate-to-antigravity`](skills/delegate-to-antigravity/SKILL.md) 描述了适合委派给 AGY 的任务范围、结果接收方式和工作区修改规则。
 
-## 项目边界
+将该目录安装到 Harness 的 Skills 目录后，宿主可以结合 MCP 自动判断何时调用 Antigravity。MCP 也可以独立使用，不依赖 Skill。
 
-本项目启动用户自行安装的官方 `agy`，使用该 CLI 已保存的本机登录状态。它不是 OpenAI API 反代，不捆绑 AGY，不提供账号池或多账号轮换。
+## 📂 项目结构
 
-## Acknowledgements
+```text
+src/sub_antigravity/                 CLI、MCP Server、任务与 AGY 执行器
+skills/delegate-to-antigravity/      通用委派 Skill
+docs/IMPLEMENTATION.md               实现说明
+tests/                               核心流程测试
+```
 
-实现参考了官方 [Antigravity Headless 文档](https://antigravity.google/docs/cli/headless/) 和以下开源项目的实践：
+## 📚 延伸阅读
+
+- [实现说明](docs/IMPLEMENTATION.md)
+- [Antigravity Headless 文档](https://antigravity.google/docs/cli/headless/)
+
+## 🙏 Acknowledgements
+
+项目参考了以下开源实现：
 
 - [F1rstDan/call-agy](https://github.com/F1rstDan/call-agy)
 - [rhishi99/agy-headless-bridge](https://github.com/rhishi99/agy-headless-bridge)
 - [ZEM17/dsh-subagent-agy](https://github.com/ZEM17/dsh-subagent-agy)
 
-本项目使用 MIT License。
-
+本项目使用 [MIT License](LICENSE)。
