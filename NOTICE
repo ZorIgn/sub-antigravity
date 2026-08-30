@@ -1,0 +1,9 @@
+sub-antigravity uses the official Antigravity CLI headless interface.
+
+Design references:
+- F1rstDan/call-agy (MIT)
+- rhishi99/agy-headless-bridge (MIT)
+- ZEM17/dsh-subagent-agy (MIT)
+
+No third-party source files are vendored in this repository.
+

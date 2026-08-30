@@ -1,0 +1,40 @@
+from __future__ import annotations
+
+
+class SubAntigravityError(RuntimeError):
+    """A user-facing bridge error with a stable machine code."""
+
+    def __init__(self, code: str, message: str, *, details: str = "") -> None:
+        super().__init__(message)
+        self.code = code
+        self.message = message
+        self.details = details
+
+    def to_dict(self) -> dict[str, str]:
+        result = {"code": self.code, "message": self.message}
+        if self.details:
+            result["details"] = self.details
+        return result
+
+
+def classify_process_error(stderr: str, fallback: str) -> SubAntigravityError:
+    lowered = stderr.lower()
+    if "not logged" in lowered or "sign in" in lowered or "authentication required" in lowered:
+        return SubAntigravityError(
+            "AUTHENTICATION_REQUIRED",
+            "Antigravity is not authenticated. Run `agy` in your terminal and sign in once.",
+            details=_tail(stderr),
+        )
+    if "invalid model" in lowered or "not recognized as a known model" in lowered:
+        return SubAntigravityError(
+            "MODEL_UNAVAILABLE",
+            "The requested Antigravity model is not available for this account.",
+            details=_tail(stderr),
+        )
+    return SubAntigravityError("PROCESS_FAILED", fallback, details=_tail(stderr))
+
+
+def _tail(value: str, limit: int = 3000) -> str:
+    value = value.strip()
+    return value if len(value) <= limit else value[-limit:]
+
