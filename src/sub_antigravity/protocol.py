@@ -37,41 +37,33 @@ class DelegateResult:
         return result
 
 
-def user_event(prompt: str) -> str:
-    return json.dumps(
-        {"event": "user", "message": {"content": prompt}},
-        ensure_ascii=False,
-        separators=(",", ":"),
-    ) + "\n"
-
-
-def parse_stream(output: str, *, model: str, diagnostics: str = "") -> DelegateResult:
-    result_payload: dict[str, Any] | None = None
-    malformed: list[str] = []
-
-    for raw_line in output.splitlines():
-        line = raw_line.strip()
-        if not line:
-            continue
-        try:
-            event = json.loads(line)
-        except json.JSONDecodeError:
-            malformed.append(line)
-            continue
-        if event.get("event") == "result" and isinstance(event.get("result"), dict):
-            result_payload = event["result"]
-
-    if result_payload is None:
-        detail = diagnostics.strip()
-        if malformed:
-            bad = "\n".join(malformed[-3:])
-            detail = f"{detail}\nUnexpected stdout:\n{bad}".strip()
+def parse_json_result(output: str, *, model: str, diagnostics: str = "") -> DelegateResult:
+    text = output.strip()
+    try:
+        payload = json.loads(text)
+    except json.JSONDecodeError as exc:
         raise SubAntigravityError(
-            "NO_RESULT",
-            "AGY exited without a terminal result event.",
-            details=detail[-3000:],
+            "INVALID_RESULT",
+            "AGY did not return a valid JSON result.",
+            details=f"{diagnostics}\nUnexpected stdout:\n{text}".strip()[-3000:],
+        ) from exc
+
+    if not isinstance(payload, dict):
+        raise SubAntigravityError(
+            "INVALID_RESULT",
+            "AGY returned a JSON value instead of a result object.",
+            details=text[-3000:],
         )
 
+    return _delegate_result(payload, model=model, diagnostics=diagnostics)
+
+
+def _delegate_result(
+    result_payload: dict[str, Any],
+    *,
+    model: str,
+    diagnostics: str,
+) -> DelegateResult:
     status = str(result_payload.get("status", "INVALID"))
     response = str(result_payload.get("response", ""))
     error = str(result_payload.get("error", ""))

@@ -21,7 +21,7 @@ sub-antigravity 是一个面向 AI Agent 与开发 Harness 的 Antigravity 委�
 - 🔌 **通用 MCP 委派** —— 为支持 stdio MCP 的 Harness 提供统一的 Antigravity 子代理工具。
 - ⚡ **Direct 直通** —— 从终端直接把任务交给 AGY，适合希望尽量减少宿主模型 Token 消耗的场景。
 - 🧭 **自动模型选择** —— 每次任务前读取账号当前可用模型，优先选择最新 Gemini Flash 的最高推理档，并自动适应后续版本更新。
-- 🧵 **长任务与后台 Job** —— 提交任务后立即获得 Job ID，可继续查询、等待、读取结果或取消。
+- 🧵 **长任务与后台 Job** —— 提交任务后立即获得 Job ID，可继续查询、等待、读取结果或取消；状态和结果会落盘。
 - ✂️ **紧凑交付** —— 向宿主返回状态、摘要、变更文件、测试结果和会话 ID，完整结果保存在本地。
 - 💬 **连续对话** —— 使用 `conversation_id` 继续既有 AGY 会话，不必从头描述上下文。
 - 🧩 **委派 Skill** —— 为支持 Skills 的宿主提供任务分流规则，帮助宿主判断哪些工作更适合交给 AGY。
@@ -68,7 +68,7 @@ flowchart LR
 sub-antigravity 在每次任务开始前读取 `agy models`，按照以下顺序自动选择：
 
 1. 最新版本的 Gemini Flash；
-2. 同一版本中最高的推理档；
+2. 同一版本中可用的最高推理档；
 3. 没有可用 Flash 时，选择最新 Gemini Pro 的最高推理档。
 
 任务始终使用 AGY 提供的最高推理强度，并通过 `--effort high` 执行。模型名称不绑定具体版本，因此 AGY 账号出现更新的 Gemini Flash 后无需修改配置。
@@ -124,16 +124,30 @@ $env:SUB_ANTIGRAVITY_AGY_PATH = "C:\Users\you\AppData\Local\agy\bin\agy.exe"
 sub-antigravity direct --cwd E:\project "分析登录失败的原因并给出结论"
 ```
 
-允许 AGY 修改工作区：
+在无交互模式下允许 AGY 使用当前工作区的工具：
 
 ```powershell
-sub-antigravity direct --cwd E:\project --edit "修复登录失败并运行相关测试"
+sub-antigravity direct --cwd E:\project --dangerously-skip-permissions "分析登录失败的原因并给出结论"
+```
+
+允许 AGY 修改工作区时，需要显式加入 `--edit`：
+
+```powershell
+sub-antigravity direct --cwd E:\project --edit --dangerously-skip-permissions "修复登录失败并运行相关测试"
+```
+
+`--edit` 控制是否允许修改文件；`--dangerously-skip-permissions` 只控制 AGY 是否跳过工具权限确认，两者相互独立。后一个选项只应在你明确授权 AGY 操作指定工作区时使用。
+
+以 JSON 结果委派任务：
+
+```powershell
+sub-antigravity delegate --cwd E:\project --dangerously-skip-permissions "检查当前项目的构建失败原因"
 ```
 
 继续上一次对话：
 
 ```powershell
-sub-antigravity continue <conversation-id> --cwd E:\project --edit "继续处理剩余问题"
+sub-antigravity continue <conversation-id> --cwd E:\project --edit --dangerously-skip-permissions "继续处理剩余问题"
 ```
 
 ## 🔌 MCP 接入
@@ -191,7 +205,7 @@ claude mcp add --transport stdio sub-antigravity -- uvx --from git+https://githu
 
 | 工具 | 用途 |
 | --- | --- |
-| `antigravity_delegate` | 提交新任务，或通过 `conversation_id` 继续已有会话 |
+| `antigravity_delegate` | 提交新任务，或通过 `conversation_id` 继续已有会话；支持 `allow_edits` 与 `dangerously_skip_permissions` |
 | `antigravity_job` | 查询、等待、读取结果或取消后台任务 |
 | `antigravity_check` | 查看 AGY、可用模型与自动选择结果 |
 
@@ -203,6 +217,8 @@ antigravity_delegate
 → antigravity_job(action="wait", wait_seconds=45, detail="compact")
 → 完成后读取 compact 结果
 ```
+
+`dangerously_skip_permissions` 默认是 `false`。只有用户明确授权 AGY 在指定 `cwd` 中自主使用工具时才设为 `true`；需要修改文件时仍必须同时将 `allow_edits` 设为 `true`。
 
 ## 🧩 委派 Skill
 

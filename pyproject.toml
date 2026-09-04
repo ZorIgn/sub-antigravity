@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "sub-antigravity"
-version = "0.1.0"
+version = "0.2.0"
 description = "Use the official local Antigravity CLI as a delegated agent through MCP or a direct command."
 readme = "README.md"
 requires-python = ">=3.10"

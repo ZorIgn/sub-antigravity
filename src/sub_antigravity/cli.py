@@ -15,6 +15,11 @@ def _add_delegate_options(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--cwd", help="Working directory visible to Antigravity")
     parser.add_argument("--edit", action="store_true", help="Allow Antigravity to edit workspace files")
     parser.add_argument("--sandbox", action="store_true", help="Enable the AGY terminal sandbox")
+    parser.add_argument(
+        "--dangerously-skip-permissions",
+        action="store_true",
+        help="Explicitly let AGY auto-approve tool permission requests for this task",
+    )
     parser.add_argument("--timeout", type=int, default=1200, help="Timeout in seconds (default: 1200)")
     parser.add_argument(
         "--model",
@@ -72,6 +77,7 @@ def _delegate_arguments(args: argparse.Namespace) -> dict[str, Any]:
         "cwd": args.cwd,
         "allow_edits": args.edit,
         "sandbox": args.sandbox,
+        "dangerously_skip_permissions": args.dangerously_skip_permissions,
         "timeout_seconds": args.timeout,
         "model": args.model,
     }
@@ -81,7 +87,15 @@ def _json(value: Any) -> str:
     return json.dumps(value, ensure_ascii=False, indent=2)
 
 
+def _configure_utf8_output() -> None:
+    for stream in (sys.stdout, sys.stderr):
+        reconfigure = getattr(stream, "reconfigure", None)
+        if reconfigure is not None:
+            reconfigure(encoding="utf-8", errors="replace")
+
+
 def main(argv: list[str] | None = None) -> None:
+    _configure_utf8_output()
     args = build_parser().parse_args(argv)
     if args.command == "mcp":
         from .mcp_server import main as mcp_main

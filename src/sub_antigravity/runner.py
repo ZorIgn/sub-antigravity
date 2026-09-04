@@ -1,18 +1,18 @@
 from __future__ import annotations
 
+import json
 import os
 import signal
 import subprocess
 import threading
 import time
-import json
 from pathlib import Path
 from typing import Any, Sequence
 
 from .discovery import find_agy
-from .errors import SubAntigravityError, classify_process_error
+from .errors import SubAntigravityError, classify_permission_error, classify_process_error
 from .model_selector import ModelInfo, choose_default_model, parse_models
-from .protocol import DelegateResult, parse_stream, user_event
+from .protocol import DelegateResult, parse_json_result
 
 
 COMPACT_HANDOFF_SCHEMA = {
@@ -80,8 +80,12 @@ class AgyRunner:
         return models
 
     def default_model(self, *, cwd: str | os.PathLike[str] | None = None) -> ModelInfo:
-        override = os.environ.get("SUB_ANTIGRAVITY_MODEL")
         models = self.available_models(cwd=cwd)
+        return self._select_model(models)
+
+    @staticmethod
+    def _select_model(models: list[ModelInfo]) -> ModelInfo:
+        override = os.environ.get("SUB_ANTIGRAVITY_MODEL")
         if override:
             if not override.startswith("gemini-"):
                 raise SubAntigravityError(
@@ -102,12 +106,13 @@ class AgyRunner:
         help_result = self._run_short(["--help"], cwd=cwd, timeout=15)
         help_text = f"{help_result.stdout}\n{help_result.stderr}"
         capabilities = {
-            "stream_json": "--input-format" in help_text and "stream-json" in help_text,
+            "json_output": "--output-format" in help_text and "json" in help_text,
             "conversation": "--conversation" in help_text,
             "model_selection": "--model" in help_text and "models" in help_text,
+            "permission_bypass": "--dangerously-skip-permissions" in help_text,
         }
         models = self.available_models(cwd=cwd)
-        selected = choose_default_model(models)
+        selected = self._select_model(models)
         return {
             "ok": version.returncode == 0 and all(capabilities.values()),
             "agy_path": str(self.executable),
@@ -126,6 +131,7 @@ class AgyRunner:
         conversation_id: str | None = None,
         allow_edits: bool = False,
         sandbox: bool = False,
+        dangerously_skip_permissions: bool = False,
         timeout_seconds: int = 1200,
         model: str = "auto",
         compact_handoff: bool = False,
@@ -134,6 +140,8 @@ class AgyRunner:
         prompt = prompt.strip()
         if not prompt:
             raise SubAntigravityError("INVALID_INPUT", "Prompt must not be empty.")
+        if "\x00" in prompt:
+            raise SubAntigravityError("INVALID_INPUT", "Prompt must not contain NUL characters.")
         if timeout_seconds < 10 or timeout_seconds > 7200:
             raise SubAntigravityError(
                 "INVALID_INPUT", "timeout_seconds must be between 10 and 7200."
@@ -160,10 +168,10 @@ class AgyRunner:
             selected_model = model
         argv = [
             *self.base_command,
-            "--input-format",
-            "stream-json",
+            "-p",
+            prompt,
             "--output-format",
-            "stream-json",
+            "json",
             "--print-timeout",
             f"{timeout_seconds}s",
             "--model",
@@ -177,6 +185,8 @@ class AgyRunner:
             argv.extend(["--conversation", conversation_id])
         if sandbox:
             argv.append("--sandbox")
+        if dangerously_skip_permissions:
+            argv.append("--dangerously-skip-permissions")
         if compact_handoff:
             argv.extend(
                 [
@@ -185,13 +195,20 @@ class AgyRunner:
                 ]
             )
 
+        if os.name == "nt" and len(subprocess.list2cmdline(argv)) > 30_000:
+            raise SubAntigravityError(
+                "PROMPT_TOO_LONG",
+                "The delegated prompt is too long for the Windows command line. "
+                "Keep the prompt concise and let Antigravity read context from the workspace.",
+            )
+
         environment = os.environ.copy()
         environment["AGY_CLI_HIDE_LOGO"] = "1"
         process = subprocess.Popen(
             argv,
             cwd=workdir,
             env=environment,
-            stdin=subprocess.PIPE,
+            stdin=subprocess.DEVNULL,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             text=True,
@@ -201,7 +218,6 @@ class AgyRunner:
             start_new_session=os.name != "nt",
         )
         deadline = time.monotonic() + timeout_seconds + 15
-        payload: str | None = user_event(prompt)
         while True:
             if cancel_event is not None and cancel_event.is_set():
                 self._terminate_tree(process)
@@ -217,15 +233,27 @@ class AgyRunner:
                     details=stderr[-3000:],
                 )
             try:
-                stdout, stderr = process.communicate(payload, timeout=min(1.0, remaining))
+                stdout, stderr = process.communicate(timeout=min(1.0, remaining))
                 break
             except subprocess.TimeoutExpired:
-                payload = None
+                pass
 
-        if process.returncode != 0 and '"event":"result"' not in stdout.replace(" ", ""):
+        if permission_error := classify_permission_error(stderr):
+            raise permission_error
+
+        if process.returncode != 0 and not stdout.strip():
             raise classify_process_error(stderr, f"AGY exited with code {process.returncode}.")
 
-        return parse_stream(stdout, model=selected_model, diagnostics=stderr)
+        result = parse_json_result(stdout, model=selected_model, diagnostics=stderr)
+        if process.returncode != 0 and result.ok:
+            raise classify_process_error(stderr, f"AGY exited with code {process.returncode}.")
+        if result.ok and not result.response.strip() and not result.structured_output:
+            raise SubAntigravityError(
+                "EMPTY_RESULT",
+                "Antigravity reported success but returned no response or structured output.",
+                details=stderr.strip()[-3000:],
+            )
+        return result
 
     def _run_short(
         self,

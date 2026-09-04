@@ -26,12 +26,15 @@ async def antigravity_delegate(
     conversation_id: str | None = None,
     allow_edits: bool = False,
     sandbox: bool = False,
+    dangerously_skip_permissions: bool = False,
     timeout_seconds: int = 1200,
 ) -> dict[str, Any]:
     """Start a delegated Antigravity job and return immediately with a job ID.
 
     Give one complete goal with constraints and expected completion evidence. Pass a previous
     conversation_id to continue that Antigravity conversation. Enable edits only when authorized.
+    Enable dangerously_skip_permissions only when the user explicitly authorizes AGY to
+    auto-approve tool use in the supplied workspace.
     """
 
     return await asyncio.to_thread(
@@ -41,6 +44,7 @@ async def antigravity_delegate(
         conversation_id=conversation_id,
         allow_edits=allow_edits,
         sandbox=sandbox,
+        dangerously_skip_permissions=dangerously_skip_permissions,
         timeout_seconds=timeout_seconds,
     )
 

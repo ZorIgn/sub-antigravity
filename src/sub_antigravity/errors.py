@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import re
+
 
 class SubAntigravityError(RuntimeError):
     """A user-facing bridge error with a stable machine code."""
@@ -18,6 +20,8 @@ class SubAntigravityError(RuntimeError):
 
 
 def classify_process_error(stderr: str, fallback: str) -> SubAntigravityError:
+    if permission_error := classify_permission_error(stderr):
+        return permission_error
     lowered = stderr.lower()
     if "not logged" in lowered or "sign in" in lowered or "authentication required" in lowered:
         return SubAntigravityError(
@@ -34,7 +38,27 @@ def classify_process_error(stderr: str, fallback: str) -> SubAntigravityError:
     return SubAntigravityError("PROCESS_FAILED", fallback, details=_tail(stderr))
 
 
+def classify_permission_error(stderr: str) -> SubAntigravityError | None:
+    lowered = stderr.lower()
+    denied = (
+        "auto-denied" in lowered
+        or "headless mode cannot prompt" in lowered
+        or "permission request" in lowered and "could not" in lowered
+    )
+    if not denied:
+        return None
+
+    match = re.search(r'required the ["\']([^"\']+)["\'] permission', stderr, re.IGNORECASE)
+    tool = match.group(1) if match else "requested"
+    return SubAntigravityError(
+        "PERMISSION_REQUIRED",
+        f"Antigravity could not use the {tool} tool in headless mode. "
+        "Trust the workspace, add a scoped AGY permission rule, or explicitly enable "
+        "dangerously_skip_permissions for this delegated task.",
+        details=_tail(stderr),
+    )
+
+
 def _tail(value: str, limit: int = 3000) -> str:
     value = value.strip()
     return value if len(value) <= limit else value[-limit:]
-
