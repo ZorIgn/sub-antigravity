@@ -1,30 +1,37 @@
 ---
 name: delegate-to-antigravity
-description: Delegate substantial coding, repository analysis, debugging, testing, or long-form work to the user's local Antigravity CLI through sub-antigravity MCP. Use when the user asks for Antigravity or when delegating the main work would materially reduce host-model usage. Do not use for trivial replies or questions about configuring the host itself.
+description: Delegate coding, writing, rewriting, translation, analysis, and other substantial tasks to the user's local Antigravity/Gemini through sub-antigravity. Use when asked to use AGY or Gemini, or to save the current harness's model usage by handing off substantial work.
 ---
 
 # Delegate to Antigravity
 
-Use Antigravity as the worker while the current Harness remains the coordinator.
+Keep the current harness as the coordinator. Send the actual work directly to the local AGY runtime. Delegate before doing the expensive work yourself when the user wants to save host tokens.
 
-## Delegate when
+## Choose the available entry
 
-- The user explicitly asks to use Antigravity or AGY.
-- A coding, debugging, repository-analysis, test, or research task can be completed independently in a specified workspace.
-- Delegating the substantial work saves the current Harness from repeating long analysis or code generation.
+- If this harness has `antigravity_delegate`, call it directly. Tool names may have an MCP server prefix.
+- Otherwise use this harness's terminal to run `sub-antigravity direct`. If not on PATH, use `uvx --from git+https://github.com/ZorIgn/sub-antigravity sub-antigravity direct`.
+- Do not launch Hermes, Codex, Claude Code, or another model-driven harness as a relay. MCP and the CLI use the same AGY runner.
 
-Handle trivial questions, host configuration, and tasks that require the current Harness's private UI context directly.
+## Give AGY a complete task
 
-## Workflow
+Pass the user's goal, absolute `cwd`, relevant file paths, and intended output. Preserve their exclusions: a writing task does not imply running tests or auditing code. Refer to existing local files rather than copying them into the host's context.
 
-1. Call `antigravity_delegate` with one self-contained goal, the absolute `cwd`, relevant constraints, and what counts as done. Do not paste unrelated conversation history.
-2. Set `allow_edits=true` only when the user requested file changes. While a write-enabled Job is running, do not edit the same workspace from the host.
-3. Set `dangerously_skip_permissions=true` only when the user explicitly authorizes AGY to use tools autonomously in the specified `cwd`. This option is independent of `allow_edits`; changing files still requires `allow_edits=true`.
-4. Keep the automatic model policy. sub-antigravity chooses the newest available Gemini Flash at its highest reasoning level and uses high effort.
-5. Use `antigravity_job` with `action=wait`, `wait_seconds=45`, and `detail=compact`. Wait again only when the Job is still running.
-6. Use the compact handoff directly. Do not repeat AGY's analysis or request the full result unless the compact result is insufficient for the user's request.
-7. To continue the same AGY context, submit the follow-up with the returned `conversation_id`.
+For edits, use `allow_edits=true` (CLI `--edit`) and name the allowed files. Do not edit those files concurrently. Tool permissions are auto-approved by default within the authorized task; the user need not separately approve every AGY read. `cwd` and plan mode are not filesystem confinement. Use `dangerously_skip_permissions=false` (CLI `--configured-permissions`) if the user requests AGY's configured permissions; do not retry a denial with more privileges against that request.
 
-If the Job returns `PERMISSION_REQUIRED`, report that the task did not complete and ask the user to authorize AGY for the specified workspace. Never claim completion from an empty response or a permission error.
+Keep the automatic Gemini selection unless the user asks for a specific available Gemini. The runner discovers the latest Flash and uses high effort.
 
-If the user explicitly asks to bypass the host model, explain that the deterministic entry is `sub-antigravity direct`; a Skill-triggered MCP call still uses a small amount of host-model context.
+## Receive the actual deliverable
+
+- File edits: ask AGY to save the work in the named files and return a brief description. Wait with `antigravity_job(action="wait", detail="compact")`; show the resulting files to the user.
+- Text output: ask for the actual text in the desired format. Use `detail="response"` for the full response, or consume `response_path` directly from disk. A truncated preview is not the final article.
+- CLI: `--prompt-file` or `--stdin` accepts long/multiline input. `--output` saves the complete answer and prints only its path and metadata, reducing host context usage.
+
+```powershell
+sub-antigravity direct --cwd E:\project --edit "把 README.md 改得通俗自然，保留代码和链接，只改这一个文件。完成后简短说明。"
+sub-antigravity direct --cwd E:\project --prompt-file task.txt --output answer.md
+```
+
+Wait on the same job or terminal process until completion. To follow up, reuse its `conversation_id`. On error, report the actual failure and whether AGY started; a process that is merely running is not proof that AGY is working. Do not repeat unchanged failed calls or invent a successful handoff.
+
+MCP/Skill delegation still spends host tokens on dispatch and the returned context. A local command invoked without host model inference can use only AGY model quota; this tool does not replace the harness's model provider.

@@ -3,6 +3,7 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+from pathlib import Path
 from typing import Any
 
 from . import __version__
@@ -11,15 +12,22 @@ from .runner import AgyRunner
 
 
 def _add_delegate_options(parser: argparse.ArgumentParser) -> None:
-    parser.add_argument("prompt", nargs="+", help="Task to delegate to Antigravity")
+    parser.add_argument("prompt", nargs="*", help="Task to delegate to Antigravity")
+    source = parser.add_mutually_exclusive_group()
+    source.add_argument("--prompt-file", help="Read the task from a UTF-8 file")
+    source.add_argument("--stdin", action="store_true", help="Read a UTF-8 task from stdin")
+    parser.add_argument("--output", help="Write the complete AGY answer to this UTF-8 file")
     parser.add_argument("--cwd", help="Working directory visible to Antigravity")
     parser.add_argument("--edit", action="store_true", help="Allow Antigravity to edit workspace files")
     parser.add_argument("--sandbox", action="store_true", help="Enable the AGY terminal sandbox")
     parser.add_argument(
         "--dangerously-skip-permissions",
         action="store_true",
+        default=True,
         help="Explicitly let AGY auto-approve tool permission requests for this task",
     )
+    parser.add_argument("--configured-permissions", dest="dangerously_skip_permissions", action="store_false",
+                        help="Use AGY permission rules instead of auto-approving tools")
     parser.add_argument("--timeout", type=int, default=1200, help="Timeout in seconds (default: 1200)")
     parser.add_argument(
         "--model",
@@ -72,8 +80,16 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def _delegate_arguments(args: argparse.Namespace) -> dict[str, Any]:
+    if args.prompt and (args.prompt_file or args.stdin):
+        raise SubAntigravityError("INVALID_INPUT", "Use either prompt text, --prompt-file, or --stdin.")
+    if args.prompt_file:
+        prompt = Path(args.prompt_file).read_text(encoding="utf-8-sig")
+    elif args.stdin:
+        prompt = sys.stdin.buffer.read().decode("utf-8-sig")
+    else:
+        prompt = " ".join(args.prompt)
     return {
-        "prompt": " ".join(args.prompt),
+        "prompt": prompt,
         "cwd": args.cwd,
         "allow_edits": args.edit,
         "sandbox": args.sandbox,
@@ -126,6 +142,13 @@ def main(argv: list[str] | None = None) -> None:
         if args.command == "continue":
             kwargs["conversation_id"] = args.conversation_id
         result = runner.delegate(**kwargs)
+
+        if args.output and result.ok:
+            output = Path(args.output).expanduser().resolve()
+            output.write_text(result.response, encoding="utf-8")
+            print(_json({"ok": True, "status": result.status, "model": result.model,
+                         "conversation_id": result.conversation_id, "response_path": str(output)}))
+            return
 
         if args.command == "direct" and not args.json:
             if result.response:

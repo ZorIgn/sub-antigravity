@@ -37,25 +37,18 @@ class DelegateResult:
         return result
 
 
-def parse_json_result(output: str, *, model: str, diagnostics: str = "") -> DelegateResult:
-    text = output.strip()
-    try:
-        payload = json.loads(text)
-    except json.JSONDecodeError as exc:
-        raise SubAntigravityError(
-            "INVALID_RESULT",
-            "AGY did not return a valid JSON result.",
-            details=f"{diagnostics}\nUnexpected stdout:\n{text}".strip()[-3000:],
-        ) from exc
-
-    if not isinstance(payload, dict):
-        raise SubAntigravityError(
-            "INVALID_RESULT",
-            "AGY returned a JSON value instead of a result object.",
-            details=text[-3000:],
-        )
-
-    return _delegate_result(payload, model=model, diagnostics=diagnostics)
+def parse_stream_result(output: str, *, model: str, diagnostics: str = "") -> DelegateResult:
+    for line in reversed(output.splitlines()):
+        try:
+            event = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        if isinstance(event, dict) and event.get("event") == "result" and isinstance(event.get("result"), dict):
+            return _delegate_result(event["result"], model=model, diagnostics=diagnostics)
+    raise SubAntigravityError(
+        "NO_RESULT", "AGY exited without a terminal result event.",
+        details=(diagnostics or output)[-3000:],
+    )
 
 
 def _delegate_result(

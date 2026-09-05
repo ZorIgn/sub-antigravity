@@ -27,7 +27,7 @@ class Job:
     job_id: str
     cwd: str
     allow_edits: bool
-    dangerously_skip_permissions: bool = False
+    dangerously_skip_permissions: bool = True
     created_at: float = field(default_factory=time.time)
     state: str = "QUEUED"
     conversation_id: str = ""
@@ -70,7 +70,7 @@ class JobManager:
         allow_edits: bool = False,
         sandbox: bool = False,
         timeout_seconds: int = 1200,
-        dangerously_skip_permissions: bool = False,
+        dangerously_skip_permissions: bool = True,
     ) -> dict[str, Any]:
         self._cleanup_expired()
         workdir = str(Path(cwd or os.getcwd()).expanduser().resolve())
@@ -112,7 +112,7 @@ class JobManager:
         *,
         action: Literal["status", "wait", "result", "cancel"] = "status",
         wait_seconds: int = 45,
-        detail: Literal["compact", "full"] = "compact",
+        detail: Literal["compact", "response", "full"] = "compact",
     ) -> dict[str, Any]:
         with self._lock:
             job = self._jobs.get(job_id)
@@ -145,12 +145,12 @@ class JobManager:
         sandbox: bool,
         timeout_seconds: int,
     ) -> None:
-        with self._lock:
-            if job.state == "CANCELED":
-                return
-            job.state = "RUNNING"
-            self._persist_state_locked(job)
         try:
+            with self._lock:
+                if job.state == "CANCELED":
+                    return
+                job.state = "RUNNING"
+                self._persist_state_locked(job)
             result = self._runner_factory().delegate(
                 prompt,
                 cwd=job.cwd,
@@ -160,7 +160,6 @@ class JobManager:
                 sandbox=sandbox,
                 timeout_seconds=timeout_seconds,
                 model="auto",
-                compact_handoff=True,
                 cancel_event=job.cancel_event,
             )
             with self._lock:
@@ -196,20 +195,19 @@ class JobManager:
                     "full_result_path": job.full_result_path,
                 }
 
-            structured = (job.result or {}).get("structured_output") or {}
-            summary = structured.get("summary") if isinstance(structured, dict) else ""
-            if not summary:
-                summary = (job.result or {}).get("response", "")
-            compact = {
+            response = str((job.result or {}).get("response", ""))
+            common = {
                 **self._public_status(job),
-                "summary": str(summary)[:1600],
-                "changed_files": list(structured.get("changed_files") or [])[:30],
-                "tests": list(structured.get("tests") or [])[:20],
-                "remaining": list(structured.get("remaining") or [])[:10],
                 "error": job.error or (job.result or {}).get("error") or None,
                 "full_result_path": job.full_result_path,
+                "response_path": str((self.state_dir / job.job_id / "response.md").resolve()) if job.result else "",
             }
-            return {key: value for key, value in compact.items() if value not in (None, "", [], {})}
+            if detail == "response":
+                common["response"] = response
+            else:
+                common["summary"] = response[:1600]
+                common["truncated"] = len(response) > 1600
+            return {key: value for key, value in common.items() if value not in (None, "", [], {})}
 
     def _public_status(self, job: Job) -> dict[str, Any]:
         with self._lock:
@@ -263,6 +261,8 @@ class JobManager:
                 except FileNotFoundError:
                     pass
         job.full_result_path = resolved_path
+        if job.result is not None:
+            (directory / "response.md").write_text(str(job.result.get("response", "")), encoding="utf-8")
         return resolved_path
 
     def _restore_job_locked(self, job_id: str) -> Job | None:

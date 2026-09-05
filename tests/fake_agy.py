@@ -6,6 +6,7 @@ import sys
 
 sys.stdout.reconfigure(encoding="utf-8")
 sys.stderr.reconfigure(encoding="utf-8")
+sys.stdin.reconfigure(encoding="utf-8")
 
 
 args = sys.argv[1:]
@@ -16,7 +17,7 @@ if args == ["--version"]:
 
 if args == ["--help"]:
     print(
-        "--output-format json --conversation --model models "
+        "--input-format stream-json --output-format stream-json --conversation --model models "
         "--dangerously-skip-permissions"
     )
     raise SystemExit(0)
@@ -30,7 +31,9 @@ if args == ["models"]:
     raise SystemExit(0)
 
 model = args[args.index("--model") + 1]
-prompt = args[args.index("-p") + 1]
+assert "-p" not in args
+assert "--json-schema" not in args
+prompt = json.loads(sys.stdin.readline())["message"]["content"]
 conversation = "continued-id" if "--conversation" in args else "new-id"
 permission_bypass = "--dangerously-skip-permissions" in args
 
@@ -54,12 +57,4 @@ result: dict[str, object] = {
     "response": response,
     "usage": {"total_tokens": 42},
 }
-if "--json-schema" in args and response:
-    result["structured_output"] = {
-        "summary": "fake task completed",
-        "changed_files": ["src/example.py"],
-        "tests": [{"command": "pytest", "status": "passed"}],
-        "remaining": [],
-    }
-
-print(json.dumps(result, ensure_ascii=False))
+print(json.dumps({"event": "result", "result": result}, ensure_ascii=False))

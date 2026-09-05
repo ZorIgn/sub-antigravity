@@ -23,6 +23,12 @@ def classify_process_error(stderr: str, fallback: str) -> SubAntigravityError:
     if permission_error := classify_permission_error(stderr):
         return permission_error
     lowered = stderr.lower()
+    if "eof" in lowered or "connection refused" in lowered or "tls handshake" in lowered:
+        return SubAntigravityError(
+            "NETWORK_ERROR",
+            "The official AGY CLI could not reach its upstream service. Check the AGY/proxy connection.",
+            details=_tail(stderr),
+        )
     if "not logged" in lowered or "sign in" in lowered or "authentication required" in lowered:
         return SubAntigravityError(
             "AUTHENTICATION_REQUIRED",

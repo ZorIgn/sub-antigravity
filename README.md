@@ -2,7 +2,7 @@
 
 让任何 Harness 都能把本机 Antigravity CLI 当作可委派的子代理
 
-继续使用 Codex、DeepSeek Harness、Claude Code、Cursor、Hermes 等熟悉的工作流，把代码分析、修改、测试和长任务交给当前机器上已经登录的官方 AGY。
+继续使用 Codex、DeepSeek Harness、Claude Code、Cursor、Hermes 等熟悉的工作流，把写代码、改文章、翻译和分析任务直接交给当前机器上已经登录的官方 AGY。
 
 [项目简介](#-项目简介) · [核心能力](#-核心能力) · [工作方式](#-工作方式) · [系统架构](#️-系统架构) · [快速开始](#-快速开始) · [MCP 接入](#-mcp-接入)
 
@@ -22,7 +22,8 @@ sub-antigravity 是一个面向 AI Agent 与开发 Harness 的 Antigravity 委�
 - ⚡ **Direct 直通** —— 从终端直接把任务交给 AGY，适合希望尽量减少宿主模型 Token 消耗的场景。
 - 🧭 **自动模型选择** —— 每次任务前读取账号当前可用模型，优先选择最新 Gemini Flash 的最高推理档，并自动适应后续版本更新。
 - 🧵 **长任务与后台 Job** —— 提交任务后立即获得 Job ID，可继续查询、等待、读取结果或取消；状态和结果会落盘。
-- ✂️ **紧凑交付** —— 向宿主返回状态、摘要、变更文件、测试结果和会话 ID，完整结果保存在本地。
+- ✂️ **按需交付** —— 文件任务返回简短预览，文章和代码可以返回完整正文；完整结果也保存在本地。
+- 📝 **长文本输入** —— UTF-8 标准输入传递任务，支持多行正文、中文和引号；CLI 可读取任务文件。
 - 💬 **连续对话** —— 使用 `conversation_id` 继续既有 AGY 会话，不必从头描述上下文。
 - 🧩 **委派 Skill** —— 为支持 Skills 的宿主提供任务分流规则，帮助宿主判断哪些工作更适合交给 AGY。
 
@@ -31,7 +32,7 @@ sub-antigravity 是一个面向 AI Agent 与开发 Harness 的 Antigravity 委�
 | 入口 | 适合场景 | 宿主模型参与 |
 | --- | --- | --- |
 | MCP | 在原有 Harness 对话中自动决定并委派任务 | 参与任务判断与结果接收 |
-| Direct CLI | 从终端直接调用 AGY，或由支持本地命令直通的宿主触发 | 不参与 |
+| Direct CLI | 从终端直接调用 AGY，或由支持本地命令直通的宿主触发 | 命令直通不参与；模型调用终端仍有调度消耗 |
 
 MCP 使用异步 Job 流程处理长任务：
 
@@ -101,6 +102,8 @@ uv tool install "git+https://github.com/ZorIgn/sub-antigravity"
 sub-antigravity check
 ```
 
+如果安装器提示命令目录不在 PATH，运行 `uv tool update-shell`，重新打开终端。更新已有安装使用 `uv tool upgrade sub-antigravity`，然后重启宿主的 MCP 进程。
+
 本地开发：
 
 ```powershell
@@ -124,46 +127,50 @@ $env:SUB_ANTIGRAVITY_AGY_PATH = "C:\Users\you\AppData\Local\agy\bin\agy.exe"
 sub-antigravity direct --cwd E:\project "分析登录失败的原因并给出结论"
 ```
 
-在无交互模式下允许 AGY 使用当前工作区的工具：
+让 AGY 直接改稿：
 
 ```powershell
-sub-antigravity direct --cwd E:\project --dangerously-skip-permissions "分析登录失败的原因并给出结论"
+sub-antigravity direct --cwd E:\project --edit "把 README.md 改得通俗自然，保留代码和链接，只改这个文件。完成后简短说明。"
 ```
 
 允许 AGY 修改工作区时，需要显式加入 `--edit`：
 
 ```powershell
-sub-antigravity direct --cwd E:\project --edit --dangerously-skip-permissions "修复登录失败并运行相关测试"
+sub-antigravity direct --cwd E:\project --edit "修复登录失败并运行相关测试"
 ```
 
-`--edit` 控制是否允许修改文件；`--dangerously-skip-permissions` 只控制 AGY 是否跳过工具权限确认，两者相互独立。后一个选项只应在你明确授权 AGY 操作指定工作区时使用。
+默认自动批准已委派任务的 AGY 工具调用；`--edit` 选择允许修改文件的执行模式。任务应写清允许操作的文件，`cwd` 指定工作目录，不是文件系统沙箱。需要使用 AGY 自身权限配置时，加 `--configured-permissions`。
+
+长任务说明放入 UTF-8 文件，完整回答直接保存为 Markdown：
+
+```powershell
+sub-antigravity direct --cwd E:\project --prompt-file task.txt --output answer.md
+```
+
+也可以用 `--stdin` 读取 UTF-8 输入。输出保存到文件后，终端只返回路径、模型与会话 ID，避免让宿主重复读入整篇正文。
 
 以 JSON 结果委派任务：
 
 ```powershell
-sub-antigravity delegate --cwd E:\project --dangerously-skip-permissions "检查当前项目的构建失败原因"
+sub-antigravity delegate --cwd E:\project "检查当前项目的构建失败原因"
 ```
 
 继续上一次对话：
 
 ```powershell
-sub-antigravity continue <conversation-id> --cwd E:\project --edit --dangerously-skip-permissions "继续处理剩余问题"
+sub-antigravity continue <conversation-id> --cwd E:\project --edit "继续处理剩余问题"
 ```
 
 ## 🔌 MCP 接入
 
-通用 stdio MCP 配置：
+完成安装后，每个 Harness 直接注册同一个 stdio MCP。通用配置：
 
 ```json
 {
   "mcpServers": {
     "sub-antigravity": {
-      "command": "uvx",
-      "args": [
-        "--from",
-        "git+https://github.com/ZorIgn/sub-antigravity",
-        "sub-antigravity-mcp"
-      ]
+      "command": "sub-antigravity-mcp",
+      "args": []
     }
   }
 }
@@ -172,18 +179,32 @@ sub-antigravity continue <conversation-id> --cwd E:\project --edit --dangerously
 ### Codex
 
 ```powershell
-codex mcp add sub-antigravity -- uvx --from git+https://github.com/ZorIgn/sub-antigravity sub-antigravity-mcp
+codex mcp add sub-antigravity -- sub-antigravity-mcp
 ```
 
 ### Claude Code
 
 ```powershell
-claude mcp add --transport stdio sub-antigravity -- uvx --from git+https://github.com/ZorIgn/sub-antigravity sub-antigravity-mcp
+claude mcp add --transport stdio sub-antigravity -- sub-antigravity-mcp
 ```
 
-### Cursor、Hermes 与其他 MCP Harness
+### Cursor 与其他 MCP Harness
 
 使用上面的通用 `mcpServers` 配置，并将 transport 设为 `stdio`。
+
+### Hermes
+
+```yaml
+mcp_servers:
+  sub-antigravity:
+    command: sub-antigravity-mcp
+    args: []
+    enabled: true
+    connect_timeout: 120
+mcp_discovery_timeout: 45
+```
+
+Windows 上如果宿主找不到命令，把 `command` 换成安装器返回的 `sub-antigravity-mcp.exe` 绝对路径。使用代理联网的机器，应在 MCP 的 `env` 中显式传入自己的 `HTTP_PROXY` 和 `HTTPS_PROXY`。
 
 ### DeepSeek Harness
 
@@ -193,11 +214,8 @@ claude mcp add --transport stdio sub-antigravity -- uvx --from git+https://githu
   config:
     serverName: sub-antigravity
     transport: stdio
-    command: uvx
-    args:
-      - --from
-      - git+https://github.com/ZorIgn/sub-antigravity
-      - sub-antigravity-mcp
+    command: sub-antigravity-mcp
+    args: []
     toolCallTimeoutMs: 60000
 ```
 
@@ -218,13 +236,21 @@ antigravity_delegate
 → 完成后读取 compact 结果
 ```
 
-`dangerously_skip_permissions` 默认是 `false`。只有用户明确授权 AGY 在指定 `cwd` 中自主使用工具时才设为 `true`；需要修改文件时仍必须同时将 `allow_edits` 设为 `true`。
+`dangerously_skip_permissions` 默认是 `true`，用于执行用户已授权的委派任务。需要修改文件时设置 `allow_edits=true`；要遵守 AGY 自身权限规则时设置 `dangerously_skip_permissions=false`。
+
+`compact` 只裁剪返回宿主的预览，超过 1600 字符会标记 `truncated=true`。要拿回整篇文章，使用 `detail="response"`；或直接使用 `response_path` 对应的完整 Markdown 文件。AGY 的回答不受固定 JSON 内容格式限制。
 
 ## 🧩 委派 Skill
 
 [`skills/delegate-to-antigravity`](skills/delegate-to-antigravity/SKILL.md) 描述了适合委派给 AGY 的任务范围、结果接收方式和工作区修改规则。
 
 将该目录安装到 Harness 的 Skills 目录后，宿主可以结合 MCP 自动判断何时调用 Antigravity。MCP 也可以独立使用，不依赖 Skill。
+
+例如：
+
+> 用 Antigravity 把当前目录的 README.md 改得更通俗，保留代码，只改这个文件。你负责委派并把完成结果告诉我。
+
+Skill 会优先使用当前 Harness 的 MCP；工具尚未加载时，使用当前 Harness 的终端直接调用 CLI。接入一个宿主不会自动给其他宿主安装 MCP，需要分别配置。
 
 ## 📂 项目结构
 
